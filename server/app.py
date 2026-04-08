@@ -53,7 +53,7 @@ app = create_app(
 )
 
 
-def main(host: str = "0.0.0.0", port: int = 8000):
+def main(host: str = "0.0.0.0", port: int = None):
     """
     Entry point for direct execution via uv run or python -m.
 
@@ -64,21 +64,20 @@ def main(host: str = "0.0.0.0", port: int = 8000):
 
     Args:
         host: Host address to bind to (default: "0.0.0.0")
-        port: Port number to listen on (default: 8000)
+        port: Port number to listen on (default: 8000, or --port CLI arg)
 
     For production deployments, consider using uvicorn directly with
     multiple workers:
         uvicorn med_triage.server.app:app --workers 4
     """
+    import argparse
     import uvicorn
 
-    uvicorn.run(app, host=host, port=port)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=port or 8000)
+    args = parser.parse_args()
+    uvicorn.run(app, host=host, port=args.port)
 
 
 if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int, default=8000)
-    args = parser.parse_args()
-    main(port=args.port)
+    main()

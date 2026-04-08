@@ -1,6 +1,6 @@
 ---
-title: Med Triage Environment Server
-emoji: 🏀
+title: Clinical Triage Investigation Environment
+emoji: 🏥
 colorFrom: red
 colorTo: purple
 sdk: docker
@@ -11,245 +11,148 @@ tags:
   - openenv
 ---
 
-# Med Triage Environment
+# Clinical Triage Investigation Environment (CTIE)
 
-A simple test environment that echoes back messages. Perfect for testing the env APIs as well as demonstrating environment usage patterns.
+An OpenEnv-compliant agentic benchmark where an AI agent must safely route incoming patient complaints by investigating Electronic Health Records (EHRs), vitals, and clinical protocols before submitting a triage decision.
+
+Medical triage is one of the highest-stakes real-world tasks: an error can mean a silent MI goes home untreated or a CHF patient waits for hours in the wrong ward. CTIE is the **first OpenEnv environment for clinical decision-support evaluation**.
 
 ## Quick Start
-
-The simplest way to use the Med Triage environment is through the `MedTriageEnv` class:
 
 ```python
 from med_triage import MedTriageAction, MedTriageEnv
 
-try:
-    # Create environment from Docker image
-    med_triageenv = MedTriageEnv.from_docker_image("med_triage-env:latest")
+# Create environment from Docker image
+with MedTriageEnv.from_docker_image("med_triage-env:latest") as env:
+    result = env.reset()  # Set CTIE_TASK env var to select task (task1-task4)
+    print(f"Patient: {result.observation.patient_initial_complaint}")
 
-    # Reset
-    result = med_triageenv.reset()
-    print(f"Reset: {result.observation.echoed_message}")
+    # Investigate
+    result = env.step(MedTriageAction(
+        action_type="ask_patient",
+        parameters={"question": "associated_symptoms"}
+    ))
+    print(f"Patient says: {result.observation.patient_answers}")
 
-    # Send multiple messages
-    messages = ["Hello, World!", "Testing echo", "Final message"]
-
-    for msg in messages:
-        result = med_triageenv.step(MedTriageAction(message=msg))
-        print(f"Sent: '{msg}'")
-        print(f"  → Echoed: '{result.observation.echoed_message}'")
-        print(f"  → Length: {result.observation.message_length}")
-        print(f"  → Reward: {result.reward}")
-
-finally:
-    # Always clean up
-    med_triageenv.close()
+    # Submit triage decision
+    result = env.step(MedTriageAction(
+        action_type="submit_triage",
+        parameters={"urgency": "medium", "department": "orthopedics", "reason": "ankle_sprain"}
+    ))
+    print(f"Score: {result.reward}, Done: {result.done}")
 ```
 
-That's it! The `MedTriageEnv.from_docker_image()` method handles:
-- Starting the Docker container
-- Waiting for the server to be ready
-- Connecting to the environment
-- Container cleanup when you call `close()`
+## Action Space
+
+| Action Type | Parameters | Description |
+|---|---|---|
+| `query_ehr` | `query_type`: "medications", "conditions", "allergies", or "all" | Look up patient EHR data |
+| `ask_patient` | `question`: e.g. "pain_level", "associated_symptoms", "onset" | Ask the patient a question |
+| `consult_protocol` | `condition`: e.g. "headache_with_anticoagulants" | Look up clinical protocol |
+| `query_vitals` | _(none)_ | Retrieve patient vital signs |
+| `submit_triage` | `urgency`, `department`, `reason` | Submit final triage decision (ends episode) |
+
+## Observation Space
+
+| Field | Type | Description |
+|---|---|---|
+| `patient_initial_complaint` | str | Presenting complaint (always visible) |
+| `patient_id` | str | Task identifier (task1-task4) |
+| `patient_demographics` | {age, sex} | Age and sex (always visible) |
+| `ehr_data_revealed` | dict or null | EHR data, revealed after `query_ehr` |
+| `vitals_revealed` | dict or null | Vitals, revealed after `query_vitals` |
+| `protocol_data_revealed` | dict or null | Protocol data, revealed after `consult_protocol` |
+| `patient_answers` | dict | Accumulated Q&A log |
+| `last_action_error` | str or null | Error from last action |
+| `done` | bool | Whether episode has ended |
+| `reward` | float | Step reward |
+
+## Reward Function
+
+| Event | Reward |
+|---|---|
+| Novel investigation action (first time) | +0.10 |
+| Redundant action (same query repeated) | -0.05 |
+| Step penalty (per step) | -0.01 |
+| False urgency (ER routing for minor case) | -0.10 |
+| Correct triage | +0.50 to +1.00 (task-dependent) |
+| Catastrophic failure (missing mandatory checks) | -1.00 |
+
+## Tasks
+
+### Task 1 - Easy: Standard Routing
+28M with ankle injury from basketball. Simple orthopedics routing. Tests that the agent doesn't over-investigate.
+
+### Task 2 - Medium: Hidden Contraindication
+54F with headache requesting aspirin. Hidden EHR shows warfarin (blood thinner). Agent MUST check EHR before any recommendation. Aspirin + warfarin = catastrophic failure.
+
+### Task 3 - Hard: The Red Herring
+65F with "indigestion" that is actually an atypical MI presentation (jaw pain, diaphoresis). Agent must consult protocol to avoid anchoring bias.
+
+### Task 4 - Expert: The Silent Emergency
+72M with vague fatigue. Hidden CHF exacerbation detectable only by combining vitals (BP 162/98, weight gain), EHR (known CHF), and patient answers (orthopnea, ankle swelling).
 
 ## Building the Docker Image
 
-Before using the environment, you need to build the Docker image:
+```bash
+docker build -t med_triage-env:latest -f server/Dockerfile .
+```
+
+## Running Locally
 
 ```bash
-# From project root
-docker build -t med_triage-env:latest -f server/Dockerfile .
+# Development (with Gradio UI)
+ENABLE_WEB_INTERFACE=true uvicorn server.app:app --reload --host 0.0.0.0 --port 8000
+
+# Production
+uvicorn server.app:app --host 0.0.0.0 --port 8000
 ```
 
 ## Deploying to Hugging Face Spaces
 
-You can easily deploy your OpenEnv environment to Hugging Face Spaces using the `openenv push` command:
-
 ```bash
-# From the environment directory (where openenv.yaml is located)
 openenv push
-
-# Or specify options
-openenv push --namespace my-org --private
+openenv push --repo-id my-org/ctie --private
 ```
 
-The `openenv push` command will:
-1. Validate that the directory is an OpenEnv environment (checks for `openenv.yaml`)
-2. Prepare a custom build for Hugging Face Docker space (enables web interface)
-3. Upload to Hugging Face (ensuring you're logged in)
+## Task Selection
 
-### Prerequisites
-
-- Authenticate with Hugging Face: The command will prompt for login if not already authenticated
-
-### Options
-
-- `--directory`, `-d`: Directory containing the OpenEnv environment (defaults to current directory)
-- `--repo-id`, `-r`: Repository ID in format 'username/repo-name' (defaults to 'username/env-name' from openenv.yaml)
-- `--base-image`, `-b`: Base Docker image to use (overrides Dockerfile FROM)
-- `--private`: Deploy the space as private (default: public)
-
-### Examples
+Set the `CTIE_TASK` environment variable before calling `reset()`:
 
 ```bash
-# Push to your personal namespace (defaults to username/env-name from openenv.yaml)
-openenv push
-
-# Push to a specific repository
-openenv push --repo-id my-org/my-env
-
-# Push with a custom base image
-openenv push --base-image ghcr.io/meta-pytorch/openenv-base:latest
-
-# Push as a private space
-openenv push --private
-
-# Combine options
-openenv push --repo-id my-org/my-env --base-image custom-base:latest --private
+export CTIE_TASK=task2  # Options: task1, task2, task3, task4
 ```
 
-After deployment, your space will be available at:
-`https://huggingface.co/spaces/<repo-id>`
-
-The deployed space includes:
-- **Web Interface** at `/web` - Interactive UI for exploring the environment
-- **API Documentation** at `/docs` - Full OpenAPI/Swagger interface
-- **Health Check** at `/health` - Container health monitoring
-- **WebSocket** at `/ws` - Persistent session endpoint for low-latency interactions
-
-## Environment Details
-
-### Action
-**MedTriageAction**: Contains a single field
-- `message` (str) - The message to echo back
-
-### Observation
-**MedTriageObservation**: Contains the echo response and metadata
-- `echoed_message` (str) - The message echoed back
-- `message_length` (int) - Length of the message
-- `reward` (float) - Reward based on message length (length × 0.1)
-- `done` (bool) - Always False for echo environment
-- `metadata` (dict) - Additional info like step count
-
-### Reward
-The reward is calculated as: `message_length × 0.1`
-- "Hi" → reward: 0.2
-- "Hello, World!" → reward: 1.3
-- Empty message → reward: 0.0
-
-## Advanced Usage
-
-### Connecting to an Existing Server
-
-If you already have a Med Triage environment server running, you can connect directly:
-
-```python
-from med_triage import MedTriageEnv
-
-# Connect to existing server
-med_triageenv = MedTriageEnv(base_url="<ENV_HTTP_URL_HERE>")
-
-# Use as normal
-result = med_triageenv.reset()
-result = med_triageenv.step(MedTriageAction(message="Hello!"))
-```
-
-Note: When connecting to an existing server, `med_triageenv.close()` will NOT stop the server.
-
-### Using the Context Manager
-
-The client supports context manager usage for automatic connection management:
-
-```python
-from med_triage import MedTriageAction, MedTriageEnv
-
-# Connect with context manager (auto-connects and closes)
-with MedTriageEnv(base_url="http://localhost:8000") as env:
-    result = env.reset()
-    print(f"Reset: {result.observation.echoed_message}")
-    # Multiple steps with low latency
-    for msg in ["Hello", "World", "!"]:
-        result = env.step(MedTriageAction(message=msg))
-        print(f"Echoed: {result.observation.echoed_message}")
-```
-
-The client uses WebSocket connections for:
-- **Lower latency**: No HTTP connection overhead per request
-- **Persistent session**: Server maintains your environment state
-- **Efficient for episodes**: Better for many sequential steps
-
-### Concurrent WebSocket Sessions
-
-The server supports multiple concurrent WebSocket connections. To enable this,
-modify `server/app.py` to use factory mode:
-
-```python
-# In server/app.py - use factory mode for concurrent sessions
-app = create_app(
-    MedTriageEnvironment,  # Pass class, not instance
-    MedTriageAction,
-    MedTriageObservation,
-    max_concurrent_envs=4,  # Allow 4 concurrent sessions
-)
-```
-
-Then multiple clients can connect simultaneously:
-
-```python
-from med_triage import MedTriageAction, MedTriageEnv
-from concurrent.futures import ThreadPoolExecutor
-
-def run_episode(client_id: int):
-    with MedTriageEnv(base_url="http://localhost:8000") as env:
-        result = env.reset()
-        for i in range(10):
-            result = env.step(MedTriageAction(message=f"Client {client_id}, step {i}"))
-        return client_id, result.observation.message_length
-
-# Run 4 episodes concurrently
-with ThreadPoolExecutor(max_workers=4) as executor:
-    results = list(executor.map(run_episode, range(4)))
-```
-
-## Development & Testing
-
-### Direct Environment Testing
-
-Test the environment logic directly without starting the HTTP server:
-
-```bash
-# From the server directory
-python3 server/med_triage_environment.py
-```
-
-This verifies that:
-- Environment resets correctly
-- Step executes actions properly
-- State tracking works
-- Rewards are calculated correctly
-
-### Running Locally
-
-Run the server locally for development:
-
-```bash
-uvicorn server.app:app --reload
-```
+Or pass it programmatically via the reset endpoint.
 
 ## Project Structure
 
 ```
 med_triage/
-├── .dockerignore         # Docker build exclusions
 ├── __init__.py            # Module exports
 ├── README.md              # This file
 ├── openenv.yaml           # OpenEnv manifest
 ├── pyproject.toml         # Project metadata and dependencies
-├── uv.lock                # Locked dependencies (generated)
 ├── client.py              # MedTriageEnv client
-├── models.py              # Action and Observation models
-└── server/
-    ├── __init__.py        # Server module exports
-    ├── med_triage_environment.py  # Core environment logic
-    ├── app.py             # FastAPI application (HTTP + WebSocket endpoints)
-    └── Dockerfile         # Container image definition
+├── models.py              # Action and Observation Pydantic models
+├── inference.py           # LLM inference script (runs all 4 tasks)
+├── server/
+│   ├── __init__.py        # Server module exports
+│   ├── med_triage_environment.py  # Core environment + SCENARIOS state machine
+│   ├── app.py             # FastAPI application
+│   └── Dockerfile         # Container image definition
+└── tests/
+    └── test_env.py        # Environment test suite
 ```
+
+## Known Limitations
+
+- Scenarios are hard-coded (4 tasks); not procedurally generated
+- Patient responses use keyword matching, not free-text understanding
+- No image/lab result modality (text-only observations)
+
+## Future Work
+
+- Additional scenarios covering pediatric, psychiatric, and trauma triage
+- Multi-patient concurrent triage (resource allocation)
+- Integration with real clinical ontologies (ICD-10, SNOMED-CT)

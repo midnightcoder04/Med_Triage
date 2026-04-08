@@ -1,0 +1,46 @@
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+# Build artifacts
+*.egg-info/
+dist/
+build/
+*.egg
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+
+# Testing / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Local dev
+.env
+.env.local
+*.log
+logs/
+
+# Claude/AI
+.claude/
+.agents/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Lock file (large, not needed on HF)
+# uv.lock

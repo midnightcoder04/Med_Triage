@@ -43,3 +43,8 @@ server = "med_triage.server.app:main"
 include-package-data = true
 packages = ["med_triage", "med_triage.server"]
 package-dir = { "med_triage" = ".", "med_triage.server" = "server" }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]
