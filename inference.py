@@ -114,7 +114,7 @@ def log_step(step: int, action: str, reward: float, done: bool, error: Optional[
 
 def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
     rewards_str = ",".join(f"{r:.2f}" for r in rewards)
-    print(f"[END] success={str(success).lower()} steps={steps} score={score:.3f} rewards={rewards_str}", flush=True)
+    print(f"[END] success={str(success).lower()} steps={steps} score={score:.2f} rewards={rewards_str}", flush=True)
 
 
 def format_observation(obs: Any) -> str:
@@ -239,12 +239,12 @@ async def run_task(client: OpenAI, env: MedTriageEnv, task_id: str) -> float:
         # Catastrophic failure overrides all prior rewards
         catastrophic = obs.last_action_error and obs.last_action_error.startswith("Catastrophic")
         if catastrophic:
-            score = 0.0001
+            score = 0.01
             success = False
         else:
             raw_score = sum(r for r in rewards if r > 0)
             success = raw_score > 0.0
-            score = max(0.0001, min(0.9999, raw_score))
+            score = max(0.01, min(0.99, raw_score))
 
     finally:
         log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
