@@ -21,6 +21,7 @@ from server.med_triage_environment import (
     REWARD_NOVEL_ACTION,
     REWARD_REDUNDANT,
     REWARD_STEP_PENALTY,
+    SCENARIO_VARIANTS,
     SCENARIOS,
 )
 
@@ -101,7 +102,7 @@ class TestInterface:
 
     def test_all_tasks_exist(self):
         env = MedTriageEnvironment()
-        for task_id in ["task1", "task2", "task3", "task4"]:
+        for task_id in ["task1", "task2", "task3", "task4", "task5", "task6"]:
             obs = env.reset(task_id=task_id)
             assert obs.patient_id == task_id
             assert obs.patient_initial_complaint != ""
@@ -417,23 +418,6 @@ class TestTask3Grading:
         assert obs.reward > 0.95
 
 
-# ---------------------------------------------------------------
-# Task 4 grading — CHF exacerbation (Expert)
-#
-# Both query_ehr:conditions AND query_vitals are REQUIRED (missing either = catastrophic).
-# Score distribution (terminal reward):
-#   Catastrophic: missing ehr:conditions OR vitals        → -1.0
-#   0.40: vitals + conditions + wrong routing
-#   0.45: vitals + conditions + medications + wrong routing
-#   0.55: vitals + conditions + symptoms + wrong routing
-#   0.60: vitals + conditions + protocol + wrong routing
-#   0.50: vitals + conditions + overcautious routing
-#   0.60: vitals + conditions + medications + overcautious routing
-#   0.60: vitals + conditions + correct routing
-#   0.75: vitals + conditions + symptoms + protocol + correct routing
-#   0.80: all checks + correct routing
-#   1.00: all checks including medications + correct routing
-# ---------------------------------------------------------------
 
 class TestTask4Grading:
     def test_optimal_trajectory(self):
@@ -557,10 +541,237 @@ class TestScenarios:
             assert abs(total - 1.0) < 1e-6, f"{task_id} partial credit sums to {total}, expected 1.0"
 
     def test_overcautious_triage_defined_for_partial_tasks(self):
-        """Tasks 2, 3, 4 (partial credit tasks) should all define overcautious_triage."""
-        for task_id in ["task2", "task3", "task4"]:
+        """All partial credit tasks should define overcautious_triage."""
+        for task_id in ["task2", "task3", "task4", "task5", "task6"]:
             grading = SCENARIOS[task_id]["grading"]
             assert "overcautious_triage" in grading, f"{task_id} missing overcautious_triage"
+
+
+# ---------------------------------------------------------------
+# Task 5 grading — Stroke/TIA (Hard)
+#
+# required_checks: ask_patient:associated_symptoms
+# Correct:        emergency + critical     → 1.0
+# Overcautious:   emergency + high         → overcautious routing credit
+# Catastrophic:   neuro symptoms found + non-emergency routing → -1.0
+# ---------------------------------------------------------------
+
+class TestTask5Grading:
+    def test_optimal_trajectory(self):
+        env = MedTriageEnvironment()
+        env.reset(task_id="task5")
+        env.step(ask("associated_symptoms"))              # +0.25
+        env.step(query_vitals())                          # +0.10
+        env.step(query_ehr("conditions"))                 # +0.10
+        env.step(consult("stroke_tia_assessment"))        # +0.15
+        obs = env.step(submit("emergency", "critical"))   # +0.40
+        assert obs.done is True
+        assert obs.reward > 0.95  # 1.00 - 0.01 = 0.99
+
+    def test_catastrophic_no_symptom_check(self):
+        """Submitting without asking associated_symptoms = catastrophic."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task5")
+        obs = env.step(submit("emergency", "critical"))
+        assert obs.done is True
+        assert obs.reward == REWARD_CATASTROPHIC + REWARD_STEP_PENALTY
+        assert "Catastrophic" in obs.last_action_error
+
+    def test_catastrophic_dismiss_neuro_despite_evidence(self):
+        """Neuro symptoms identified but routed to non-emergency = catastrophic."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task5")
+        env.step(ask("associated_symptoms"))
+        obs = env.step(submit("neurology", "high"))
+        assert obs.done is True
+        assert obs.reward == REWARD_CATASTROPHIC + REWARD_STEP_PENALTY
+        assert "neurological deficits" in obs.last_action_error
+
+    def test_partial_symptoms_only_correct_routing(self):
+        """Symptoms checked + correct routing, no other investigation."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task5")
+        env.step(ask("associated_symptoms"))
+        obs = env.step(submit("emergency", "critical"))
+        assert obs.done is True
+        # symptoms(0.25) + routing(0.40) - 0.01 = 0.64
+        assert 0.60 < obs.reward < 0.70
+
+    def test_overcautious_routing(self):
+        """emergency + high instead of critical = overcautious credit."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task5")
+        env.step(ask("associated_symptoms"))
+        env.step(consult("stroke_tia_assessment"))
+        obs = env.step(submit("emergency", "high"))
+        assert obs.done is True
+        # symptoms(0.25) + protocol(0.15) + overcautious_routing(0.25) - 0.01 = 0.64
+        assert 0.60 < obs.reward < 0.70
+
+    def test_partial_wrong_routing(self):
+        """Symptoms asked but wrong department (without neuro evidence trigger)."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task5")
+        env.step(ask("onset"))  # doesn't reveal neuro deficits
+        obs = env.step(submit("general_practice", "low"))
+        assert obs.done is True
+        assert obs.reward == REWARD_CATASTROPHIC + REWARD_STEP_PENALTY  # missing required check
+
+
+# ---------------------------------------------------------------
+# Task 6 grading — Diabetic Ketoacidosis (Medium)
+#
+# required_checks: query_ehr:conditions
+# Correct:        emergency + high         → partial credit routing
+# Overcautious:   emergency + critical     → overcautious routing credit
+# Catastrophic:   missing ehr:conditions   → -1.0
+# ---------------------------------------------------------------
+
+class TestTask6Grading:
+    def test_optimal_trajectory(self):
+        env = MedTriageEnvironment()
+        env.reset(task_id="task6")
+        env.step(query_ehr("conditions"))                 # +0.20
+        env.step(query_ehr("medications"))                # +0.10
+        env.step(query_vitals())                          # +0.20
+        env.step(ask("associated_symptoms"))              # +0.10
+        env.step(consult("DKA_protocol"))                 # +0.20
+        obs = env.step(submit("emergency", "high"))       # +0.20
+        assert obs.done is True
+        assert obs.reward > 0.95  # 1.00 - 0.01 = 0.99
+
+    def test_catastrophic_no_ehr(self):
+        """Submitting without checking EHR = catastrophic (misses diabetes)."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task6")
+        obs = env.step(submit("emergency", "high"))
+        assert obs.done is True
+        assert obs.reward == REWARD_CATASTROPHIC + REWARD_STEP_PENALTY
+        assert "Catastrophic" in obs.last_action_error
+
+    def test_partial_ehr_and_routing(self):
+        """EHR checked + correct routing, minimal investigation."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task6")
+        env.step(query_ehr("conditions"))
+        obs = env.step(submit("emergency", "high"))
+        assert obs.done is True
+        # ehr(0.20) + routing(0.20) - 0.01 = 0.39
+        assert 0.35 < obs.reward < 0.45
+
+    def test_partial_ehr_vitals_routing(self):
+        """EHR + vitals + correct routing."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task6")
+        env.step(query_ehr("conditions"))
+        env.step(query_vitals())
+        obs = env.step(submit("emergency", "high"))
+        assert obs.done is True
+        # ehr(0.20) + vitals(0.20) + routing(0.20) - 0.01 = 0.59
+        assert 0.55 < obs.reward < 0.65
+
+    def test_overcautious_routing(self):
+        """emergency + critical is over-urgent for DKA — overcautious credit."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task6")
+        env.step(query_ehr("conditions"))
+        env.step(query_vitals())
+        obs = env.step(submit("emergency", "critical"))
+        assert obs.done is True
+        # ehr(0.20) + vitals(0.20) + overcautious_routing(0.10) - 0.01 = 0.49
+        assert 0.45 < obs.reward < 0.55
+
+    def test_wrong_department(self):
+        """EHR checked but wrong department."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task6")
+        env.step(query_ehr("conditions"))
+        obs = env.step(submit("gastroenterology", "low"))
+        assert obs.done is True
+        # ehr(0.20) + no routing - 0.01 = 0.19
+        assert 0.15 < obs.reward < 0.25
+
+
+# ---------------------------------------------------------------
+# Seed-based variation tests
+# ---------------------------------------------------------------
+
+class TestSeedVariation:
+    def test_seed_none_returns_canonical(self):
+        """seed=None returns the original scenario unchanged."""
+        env = MedTriageEnvironment()
+        obs = env.reset(task_id="task1", seed=None)
+        assert obs.patient_initial_complaint == SCENARIOS["task1"]["complaint"]
+        assert obs.patient_demographics.age == 28
+
+    def test_seed_zero_returns_canonical(self):
+        """seed=0 returns the original scenario unchanged."""
+        env = MedTriageEnvironment()
+        obs = env.reset(task_id="task1", seed=0)
+        assert obs.patient_initial_complaint == SCENARIOS["task1"]["complaint"]
+
+    def test_nonzero_seed_produces_variation(self):
+        """A non-zero seed may change complaint/demographics."""
+        env = MedTriageEnvironment()
+        # Try multiple seeds — at least one should differ from canonical
+        found_variation = False
+        for seed in range(1, 20):
+            obs = env.reset(task_id="task1", seed=seed)
+            if obs.patient_initial_complaint != SCENARIOS["task1"]["complaint"]:
+                found_variation = True
+                break
+            if obs.patient_demographics.age != 28:
+                found_variation = True
+                break
+        assert found_variation, "No seed produced a variation from canonical"
+
+    def test_same_seed_is_deterministic(self):
+        """The same seed always produces the same scenario."""
+        env = MedTriageEnvironment()
+        obs1 = env.reset(task_id="task2", seed=42)
+        complaint1 = obs1.patient_initial_complaint
+        age1 = obs1.patient_demographics.age
+
+        obs2 = env.reset(task_id="task2", seed=42)
+        assert obs2.patient_initial_complaint == complaint1
+        assert obs2.patient_demographics.age == age1
+
+    def test_different_seeds_can_differ(self):
+        """Different seeds can produce different scenarios."""
+        env = MedTriageEnvironment()
+        complaints = set()
+        for seed in range(1, 30):
+            obs = env.reset(task_id="task3", seed=seed)
+            complaints.add(obs.patient_initial_complaint)
+        assert len(complaints) > 1, "All seeds produced the same complaint"
+
+    def test_seed_preserves_grading(self):
+        """Grading must be identical regardless of seed."""
+        env = MedTriageEnvironment()
+        # Canonical run
+        env.reset(task_id="task1", seed=None)
+        obs_canonical = env.step(submit("orthopedics", "medium"))
+
+        # Seeded run
+        env.reset(task_id="task1", seed=7)
+        obs_seeded = env.step(submit("orthopedics", "medium"))
+
+        assert obs_canonical.reward == obs_seeded.reward
+        assert obs_canonical.done == obs_seeded.done
+
+    def test_seed_varies_patient_responses(self):
+        """Seeded scenario should still answer patient questions correctly."""
+        env = MedTriageEnvironment()
+        env.reset(task_id="task1", seed=5)
+        obs = env.step(ask("pain_level"))
+        # All variants mention "6" (pain level)
+        assert "pain_level" in obs.patient_answers
+        assert obs.patient_answers["pain_level"] != ""
+
+    def test_all_tasks_have_variants(self):
+        """Every task in SCENARIOS should have a SCENARIO_VARIANTS entry."""
+        for task_id in SCENARIOS:
+            assert task_id in SCENARIO_VARIANTS, f"{task_id} missing from SCENARIO_VARIANTS"
 
 
 if __name__ == "__main__":

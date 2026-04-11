@@ -54,7 +54,7 @@ if not API_KEY:
 API_BASE_URL = os.getenv("API_BASE_URL") or "https://router.huggingface.co/v1"
 MODEL_NAME = os.getenv("MODEL_NAME") or "Qwen/Qwen2.5-72B-Instruct"
 BENCHMARK = "med_triage"
-TASKS = ["task1", "task2", "task3", "task4"]
+TASKS = ["task1", "task2", "task3", "task4", "task5", "task6"]
 MAX_STEPS = 10
 TEMPERATURE = 0.3
 MAX_TOKENS = 300
@@ -235,10 +235,10 @@ async def run_task(client: OpenAI, env: MedTriageEnv, task_id: str) -> float:
         # Per-step investigation rewards are training signals, not part of the score.
         if rewards and result.done:
             terminal_reward = rewards[-1]
-            score = max(0.0, min(1.0, terminal_reward))
+            score = max(0.01, min(0.99, terminal_reward))
             success = terminal_reward > 0
         else:
-            score = 0.0
+            score = 0.01
             success = False
 
     finally:

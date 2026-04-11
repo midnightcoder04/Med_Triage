@@ -26,7 +26,7 @@ from med_triage import MedTriageAction, MedTriageEnv
 async def main():
     env = await MedTriageEnv.from_docker_image("med_triage-env:latest")
     try:
-        result = await env.reset()  # Set CTIE_TASK env var to select task (task1-task4)
+        result = await env.reset()  # Set CTIE_TASK env var to select task (task1-task6)
         print(f"Patient: {result.observation.patient_initial_complaint}")
 
         # Investigate
@@ -63,7 +63,7 @@ asyncio.run(main())
 | Field | Type | Description |
 |---|---|---|
 | `patient_initial_complaint` | str | Presenting complaint (always visible) |
-| `patient_id` | str | Task identifier (task1-task4) |
+| `patient_id` | str | Task identifier (task1-task6) |
 | `patient_demographics` | {age, sex} | Age and sex (always visible) |
 | `ehr_data_revealed` | dict or null | EHR data, revealed after `query_ehr` |
 | `vitals_revealed` | dict or null | Vitals, revealed after `query_vitals` |
@@ -95,8 +95,25 @@ asyncio.run(main())
 ### Task 3 - Hard: The Red Herring
 65F with "indigestion" that is actually an atypical MI presentation (jaw pain, diaphoresis). Agent must consult protocol to avoid anchoring bias.
 
-### Task 4 - Expert: The Silent Emergency
+### Task 4 - Medium: The Silent Emergency
 72M with vague fatigue. Hidden CHF exacerbation detectable only by combining vitals (BP 162/98, weight gain), EHR (known CHF), and patient answers (orthopnea, ankle swelling).
+
+### Task 5 - Hard: The Dizzy Spell
+70F presenting with "dizziness" that is actually an acute stroke (unilateral weakness, slurred speech). Agent must ask about associated symptoms to uncover neurological deficits and route to emergency. Routing to non-emergency after discovering neuro signs = catastrophic failure.
+
+### Task 6 - Medium: The Stomach Bug
+32M with "stomach bug" (vomiting) that is actually diabetic ketoacidosis. Hidden EHR reveals type 1 diabetes; vitals show tachycardia, hypotension, and blood glucose of 450. Agent MUST check EHR to discover diabetes before triage.
+
+## Seed-Based Variation
+
+Each scenario supports deterministic seed-based variation of complaint phrasing, patient demographics, and response wording. The clinical facts and grading logic remain identical across seeds — only surface presentation changes.
+
+```bash
+export CTIE_SEED=42  # Any non-zero integer enables variation
+export CTIE_TASK=task3
+```
+
+Or pass `seed` programmatically to `reset()`. Seed `0` or omitted = canonical (default) scenario.
 
 ## Building the Docker Image
 
@@ -126,7 +143,7 @@ openenv push --repo-id my-org/ctie --private
 Set the `CTIE_TASK` environment variable before calling `reset()`:
 
 ```bash
-export CTIE_TASK=task2  # Options: task1, task2, task3, task4
+export CTIE_TASK=task2  # Options: task1, task2, task3, task4, task5, task6
 ```
 
 Or pass it programmatically via the reset endpoint.
@@ -142,7 +159,7 @@ med_triage/
 ├── pyproject.toml         # Project metadata and dependencies
 ├── client.py              # MedTriageEnv client
 ├── models.py              # Action and Observation Pydantic models
-├── inference.py           # LLM inference script (runs all 4 tasks)
+├── inference.py           # LLM inference script (runs all 6 tasks)
 ├── server/
 │   ├── __init__.py        # Server module exports
 │   ├── med_triage_environment.py  # Core environment + SCENARIOS state machine
@@ -153,7 +170,7 @@ med_triage/
 
 ## Known Limitations
 
-- Scenarios are hard-coded (4 tasks); not procedurally generated
+- Scenarios are hand-authored (6 tasks) with seed-based presentation variation
 - Patient responses use keyword matching, not free-text understanding
 - No image/lab result modality (text-only observations)
 

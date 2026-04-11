@@ -21,5 +21,11 @@ tasks:
     difficulty: hard
   - id: task4
     name: The Silent Emergency
-    difficulty: expert
+    difficulty: medium
+  - id: task5
+    name: The Dizzy Spell
+    difficulty: hard
+  - id: task6
+    name: The Stomach Bug
+    difficulty: medium
 

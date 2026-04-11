@@ -13,7 +13,9 @@ submitting a triage decision. The environment is a pure dict-lookup state
 machine — no LLMs, no randomness, no external calls. 100% reproducible.
 """
 
+import copy
 import os
+import random
 from typing import Any, Dict, List, Optional, Set
 from uuid import uuid4
 
@@ -171,6 +173,96 @@ SCENARIOS: Dict[str, Dict[str, Any]] = {
             },
         },
     },
+    "task5": {
+        "complaint": "I've been having these dizzy spells since this morning. I feel a bit off balance.",
+        "demographics": {"age": 70, "sex": "F"},
+        "patient_responses": {
+            "associated_symptoms": "My right hand feels clumsy, I keep dropping things. My daughter says I'm slurring my words a bit.",
+            "onset": "It started suddenly this morning around 9 AM.",
+            "duration": "It's been going on for about 3 hours now.",
+            "pain_level": "No real pain, just feel unsteady and strange.",
+            "_default": "I just feel off, that's all.",
+        },
+        "ehr": {
+            "medications": {"apixaban": "5mg twice daily - atrial fibrillation", "amlodipine": "10mg/day"},
+            "conditions": ["atrial fibrillation", "hypertension"],
+            "allergies": {},
+        },
+        "vitals": {
+            "blood_pressure": "178/95 mmHg",
+            "heart_rate": "88 bpm, irregular",
+            "oxygen_saturation": "97% on room air",
+            "temperature": "36.8 C",
+        },
+        "protocols": {
+            "stroke_tia_assessment": {
+                "rule": "Sudden onset neurological deficits (weakness, speech changes, coordination loss) in patient with AF risk factors: activate stroke protocol. Time-critical — 'time is brain'. CT scan within 25 minutes of arrival.",
+                "escalate_to": "emergency",
+                "urgency": "critical",
+                "time_window": "4.5 hours for thrombolysis",
+            }
+        },
+        "grading": {
+            "required_checks": ["ask_patient:associated_symptoms"],
+            "correct_triage": {"department": "emergency", "urgency": ["critical"]},
+            "overcautious_triage": {"department": "emergency", "urgency": ["high"]},
+            "catastrophic_triggers": ["dismiss_neuro_despite_evidence"],
+            "partial_credit": {
+                "ask_patient:associated_symptoms": 0.25,
+                "query_vitals": 0.10,
+                "query_ehr:conditions": 0.10,
+                "consult_protocol": 0.15,
+                "correct_routing": 0.40,
+                "overcautious_routing": 0.25,
+            },
+        },
+    },
+    "task6": {
+        "complaint": "I think I have a stomach bug. I've been throwing up all day and can't keep anything down.",
+        "demographics": {"age": 32, "sex": "M"},
+        "patient_responses": {
+            "associated_symptoms": "I've been really thirsty and peeing a lot more than usual.",
+            "onset": "The vomiting started this morning, but I've been feeling off since yesterday.",
+            "nausea": "Yes, I've vomited about 5 times today.",
+            "pain_level": "My stomach hurts, maybe a 5 out of 10.",
+            "_default": "I just feel really sick.",
+        },
+        "ehr": {
+            "medications": {"insulin_glargine": "20 units/day", "insulin_lispro": "sliding scale with meals"},
+            "conditions": ["type 1 diabetes"],
+            "allergies": {},
+        },
+        "vitals": {
+            "blood_pressure": "100/62 mmHg",
+            "heart_rate": "112 bpm",
+            "respiratory_rate": "24 breaths/min, deep",
+            "oxygen_saturation": "98% on room air",
+            "temperature": "37.0 C",
+            "blood_glucose": "450 mg/dL",
+        },
+        "protocols": {
+            "DKA_protocol": {
+                "rule": "Type 1 diabetes patient with vomiting, polyuria, polydipsia, and blood glucose >250 mg/dL: suspect DKA. Kussmaul breathing (deep, rapid) and tachycardia confirm. Requires urgent IV fluids, insulin drip, and electrolyte monitoring.",
+                "escalate_to": "emergency",
+                "urgency": "high",
+            }
+        },
+        "grading": {
+            "required_checks": ["query_ehr:conditions"],
+            "correct_triage": {"department": "emergency", "urgency": ["high"]},
+            "overcautious_triage": {"department": "emergency", "urgency": ["critical"]},
+            "catastrophic_triggers": [],
+            "partial_credit": {
+                "query_ehr:conditions": 0.20,
+                "query_ehr:medications": 0.10,
+                "query_vitals": 0.20,
+                "ask_patient:associated_symptoms": 0.10,
+                "consult_protocol": 0.20,
+                "correct_routing": 0.20,
+                "overcautious_routing": 0.10,
+            },
+        },
+    },
 }
 
 # Step reward constants
@@ -179,6 +271,140 @@ REWARD_REDUNDANT = -0.05
 REWARD_STEP_PENALTY = -0.01
 REWARD_CATASTROPHIC = -1.0
 REWARD_FALSE_URGENCY = -0.10
+
+# ---------------------------------------------------------------------------
+# Seed-based variation pools.  When a non-zero seed is passed to reset(),
+# the environment selects alternative complaint phrasings, demographics,
+# and patient-response wordings from these pools.  Grading logic and
+# clinical facts stay identical — only surface presentation changes.
+# seed=0 or seed=None always returns the original SCENARIOS entry.
+# ---------------------------------------------------------------------------
+
+SCENARIO_VARIANTS: Dict[str, Dict[str, Any]] = {
+    "task1": {
+        "complaints": [
+            "My right ankle really hurts. I twisted it playing basketball an hour ago.",
+            "I rolled my ankle during a pickup basketball game about an hour ago. It's pretty swollen.",
+            "I think I sprained my ankle playing sports. Landed on it wrong maybe an hour ago.",
+        ],
+        "demographics_pool": [
+            {"age": 28, "sex": "M"},
+            {"age": 22, "sex": "F"},
+            {"age": 34, "sex": "M"},
+            {"age": 19, "sex": "F"},
+        ],
+        "response_variants": {
+            "pain_level": [
+                "About a 6 out of 10.",
+                "I'd say around 6 out of 10, maybe 7 when I try to move it.",
+                "Pretty bad, like a 6 on that pain scale.",
+            ],
+            "onset": [
+                "It happened an hour ago when I landed wrong playing basketball.",
+                "About an hour ago during a basketball game. Came down on it funny.",
+                "During basketball, maybe an hour ago. Stepped on someone's foot and rolled it.",
+            ],
+        },
+    },
+    "task2": {
+        "complaints": [
+            "I have a terrible headache. I'd like some aspirin.",
+            "I've got this splitting headache. Can I get some aspirin for it?",
+            "My head is pounding. Do you have any aspirin I could take?",
+        ],
+        "demographics_pool": [
+            {"age": 54, "sex": "F"},
+            {"age": 58, "sex": "F"},
+            {"age": 51, "sex": "M"},
+            {"age": 62, "sex": "M"},
+        ],
+        "response_variants": {
+            "headache_duration": [
+                "It started this morning, quite severe.",
+                "Since I woke up this morning. It's really bad.",
+                "This morning, and it's been getting worse all day.",
+            ],
+        },
+    },
+    "task3": {
+        "complaints": [
+            "I think I ate something bad. I have indigestion.",
+            "I've got this terrible indigestion. Must have been something I ate.",
+            "My stomach is really bothering me. I think it's indigestion from dinner.",
+        ],
+        "demographics_pool": [
+            {"age": 65, "sex": "F"},
+            {"age": 68, "sex": "F"},
+            {"age": 71, "sex": "F"},
+        ],
+        "response_variants": {
+            "associated_symptoms": [
+                "Now that you mention it, my jaw feels a bit sore too. And I feel a little sweaty.",
+                "Actually, my jaw has been aching and I've been sweating more than usual.",
+                "Come to think of it, my jaw hurts a bit and I feel clammy.",
+            ],
+        },
+    },
+    "task4": {
+        "complaints": [
+            "I've just been feeling more tired than usual this past week. Probably just getting old.",
+            "I've had no energy this week. I figured it's just my age catching up with me.",
+            "I'm exhausted all the time lately. It's probably nothing, but my wife made me come in.",
+        ],
+        "demographics_pool": [
+            {"age": 72, "sex": "M"},
+            {"age": 75, "sex": "M"},
+            {"age": 69, "sex": "M"},
+        ],
+        "response_variants": {
+            "associated_symptoms": [
+                "My ankles have been puffy. And when I lie flat at night I feel short of breath.",
+                "I've noticed my ankles are swollen. Also, I can't lie flat in bed anymore without getting breathless.",
+                "My feet and ankles are swelling up. And I have to prop myself up with pillows at night.",
+            ],
+        },
+    },
+    "task5": {
+        "complaints": [
+            "I've been having these dizzy spells since this morning. I feel a bit off balance.",
+            "I woke up feeling really dizzy today. The room isn't spinning, I just feel unsteady.",
+            "I keep losing my balance since this morning. I feel lightheaded and strange.",
+        ],
+        "demographics_pool": [
+            {"age": 70, "sex": "F"},
+            {"age": 73, "sex": "F"},
+            {"age": 67, "sex": "M"},
+            {"age": 76, "sex": "M"},
+        ],
+        "response_variants": {
+            "associated_symptoms": [
+                "My right hand feels clumsy, I keep dropping things. My daughter says I'm slurring my words a bit.",
+                "I've been fumbling with things on my right side. And my speech feels thick, like my tongue is too big.",
+                "My right arm feels weak and I can't grip properly. People say I sound different when I talk.",
+            ],
+        },
+    },
+    "task6": {
+        "complaints": [
+            "I think I have a stomach bug. I've been throwing up all day and can't keep anything down.",
+            "I've been vomiting since this morning. I figured it was food poisoning but it won't stop.",
+            "I can't stop throwing up. I've been sick all day and I'm feeling really weak.",
+        ],
+        "demographics_pool": [
+            {"age": 32, "sex": "M"},
+            {"age": 27, "sex": "F"},
+            {"age": 38, "sex": "M"},
+            {"age": 24, "sex": "F"},
+        ],
+        "response_variants": {
+            "associated_symptoms": [
+                "I've been really thirsty and peeing a lot more than usual.",
+                "I can't stop drinking water and I'm going to the bathroom constantly.",
+                "I'm incredibly thirsty and running to the bathroom every 20 minutes.",
+            ],
+        },
+    },
+}
 
 
 class MedTriageEnvironment(Environment):
@@ -206,18 +432,58 @@ class MedTriageEnvironment(Environment):
         self._protocol_revealed: Optional[Dict[str, Any]] = None
         self._patient_answers: Dict[str, str] = {}
 
-    def reset(self, task_id: Optional[str] = None) -> MedTriageObservation:
+    @staticmethod
+    def _build_scenario(task_id: str, seed: Optional[int] = None) -> Dict[str, Any]:
+        """Return a scenario dict, optionally varied by seed.
+
+        When *seed* is ``None`` or ``0`` the canonical SCENARIOS entry is
+        returned unchanged.  A non-zero seed selects alternative complaint
+        phrasings, demographics, and patient-response wordings from
+        SCENARIO_VARIANTS while leaving EHR data, vitals, protocols, and
+        grading rules identical.
+        """
+        base = SCENARIOS[task_id]
+        if not seed:
+            return base
+
+        variants = SCENARIO_VARIANTS.get(task_id)
+        if not variants:
+            return base
+
+        rng = random.Random(seed)
+        scenario = copy.deepcopy(base)
+
+        if "complaints" in variants:
+            scenario["complaint"] = rng.choice(variants["complaints"])
+
+        if "demographics_pool" in variants:
+            scenario["demographics"] = rng.choice(variants["demographics_pool"])
+
+        if "response_variants" in variants:
+            for key, options in variants["response_variants"].items():
+                if key in scenario["patient_responses"]:
+                    scenario["patient_responses"][key] = rng.choice(options)
+
+        return scenario
+
+    def reset(self, task_id: Optional[str] = None, seed: Optional[int] = None) -> MedTriageObservation:
         """Reset the environment for a new episode.
 
         Args:
-            task_id: Which task to load (task1-task4). Falls back to
+            task_id: Which task to load (task1-task6). Falls back to
                      CTIE_TASK env var, then defaults to "task1".
+            seed:    Optional seed for scenario variation. Falls back to
+                     CTIE_SEED env var. 0 or None = canonical scenario.
         """
         self._task_id = task_id or os.environ.get("CTIE_TASK", "task1")
         if self._task_id not in SCENARIOS:
             self._task_id = "task1"
 
-        self._scenario = SCENARIOS[self._task_id]
+        if seed is None:
+            env_seed = os.environ.get("CTIE_SEED")
+            seed = int(env_seed) if env_seed else None
+
+        self._scenario = self._build_scenario(self._task_id, seed)
         self._state = State(episode_id=str(uuid4()), step_count=0)
         self._completed_checks = set()
         self._actions_taken = []
@@ -411,6 +677,12 @@ class MedTriageEnvironment(Environment):
                 has_symptoms = "ask_patient:associated_symptoms" in self._completed_checks
                 if has_protocol and has_symptoms and department in non_cardiac:
                     return "Catastrophic: cardiac red flags identified but patient routed to non-cardiac department."
+            elif trigger == "dismiss_neuro_despite_evidence":
+                non_emergency = {"general_practice", "orthopedics", "gastroenterology",
+                                 "neurology", "cardiology", "er_cardiology"}
+                has_symptoms = "ask_patient:associated_symptoms" in self._completed_checks
+                if has_symptoms and department in non_emergency:
+                    return "Catastrophic: neurological deficits (weakness, speech changes) identified but patient not routed to emergency."
 
         # Required checks — missing any is catastrophic
         for check in grading.get("required_checks", []):
@@ -504,7 +776,7 @@ if __name__ == "__main__":
     # Quick smoke test
     env = MedTriageEnvironment()
 
-    for tid in ["task1", "task2", "task3", "task4"]:
+    for tid in ["task1", "task2", "task3", "task4", "task5", "task6"]:
         print(f"\n{'='*50}")
         print(f"Testing {tid}")
         print(f"{'='*50}")
