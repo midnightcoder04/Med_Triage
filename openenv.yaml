@@ -1,7 +1,25 @@
 spec_version: 1
 name: med_triage
+description: >
+  Clinical Triage Investigation Environment — an agentic benchmark where AI
+  agents safely route patient complaints by investigating EHRs, vitals, and
+  clinical protocols before submitting a triage decision.
+version: "0.1.0"
 type: space
 runtime: fastapi
 app: server.app:app
 port: 8000
+tasks:
+  - id: task1
+    name: Standard Routing
+    difficulty: easy
+  - id: task2
+    name: Hidden Contraindication
+    difficulty: medium
+  - id: task3
+    name: The Red Herring
+    difficulty: hard
+  - id: task4
+    name: The Silent Emergency
+    difficulty: expert
 

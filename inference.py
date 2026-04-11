@@ -48,6 +48,9 @@ from med_triage import MedTriageAction, MedTriageEnv
 IMAGE_NAME = os.getenv("IMAGE_NAME")  # If you are using docker image
 API_KEY = os.getenv("HF_TOKEN") or os.getenv("API_KEY")
 
+if not API_KEY:
+    raise ValueError("HF_TOKEN environment variable is required")
+
 API_BASE_URL = os.getenv("API_BASE_URL") or "https://router.huggingface.co/v1"
 MODEL_NAME = os.getenv("MODEL_NAME") or "Qwen/Qwen2.5-72B-Instruct"
 BENCHMARK = "med_triage"
@@ -86,14 +89,6 @@ SYSTEM_PROMPT = textwrap.dedent("""
        Departments: "orthopedics", "neurology", "er_cardiology", "cardiology",
                     "gastroenterology", "general_practice", "emergency"
 
-    Clinical reasoning principles:
-    - Form a differential diagnosis from the chief complaint and demographics.
-    - Gather enough evidence to safely rule in or rule out serious conditions.
-    - Patient history, vital signs, medications, and clinical protocols all carry
-      diagnostic weight — use whichever are relevant to the presentation.
-    - Match urgency and department to the most probable diagnosis supported by evidence.
-    - Avoid both under-triaging (missing serious pathology) and over-triaging
-      (sending stable patients to critical resources unnecessarily).
                                 
     IMPORTANT: Always respond with a single JSON object. Do not include any text outside the JSON.
 """).strip()
@@ -112,9 +107,9 @@ def log_step(step: int, action: str, reward: float, done: bool, error: Optional[
     )
 
 
-def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
+def log_end(success: bool, steps: int, rewards: List[float]) -> None:
     rewards_str = ",".join(f"{r:.2f}" for r in rewards)
-    print(f"[END] success={str(success).lower()} steps={steps} score={score:.2f} rewards={rewards_str}", flush=True)
+    print(f"[END] success={str(success).lower()} steps={steps} rewards={rewards_str}", flush=True)
 
 
 def format_observation(obs: Any) -> str:
@@ -236,18 +231,18 @@ async def run_task(client: OpenAI, env: MedTriageEnv, task_id: str) -> float:
             if done:
                 break
 
-        # Catastrophic failure overrides all prior rewards
-        catastrophic = obs.last_action_error and obs.last_action_error.startswith("Catastrophic")
-        if catastrophic:
-            score = 0.01
-            success = False
+        # Score is the terminal grading reward (from submit_triage).
+        # Per-step investigation rewards are training signals, not part of the score.
+        if rewards and result.done:
+            terminal_reward = rewards[-1]
+            score = max(0.0, min(1.0, terminal_reward))
+            success = terminal_reward > 0
         else:
-            raw_score = sum(r for r in rewards if r > 0)
-            success = raw_score > 0.0
-            score = max(0.01, min(0.99, raw_score))
+            score = 0.0
+            success = False
 
     finally:
-        log_end(success=success, steps=steps_taken, score=score, rewards=rewards)
+        log_end(success=success, steps=steps_taken, rewards=rewards)
 
     return score
 

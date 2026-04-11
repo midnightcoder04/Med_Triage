@@ -20,26 +20,32 @@ Medical triage is one of the highest-stakes real-world tasks: an error can mean 
 ## Quick Start
 
 ```python
+import asyncio
 from med_triage import MedTriageAction, MedTriageEnv
 
-# Create environment from Docker image
-with MedTriageEnv.from_docker_image("med_triage-env:latest") as env:
-    result = env.reset()  # Set CTIE_TASK env var to select task (task1-task4)
-    print(f"Patient: {result.observation.patient_initial_complaint}")
+async def main():
+    env = await MedTriageEnv.from_docker_image("med_triage-env:latest")
+    try:
+        result = await env.reset()  # Set CTIE_TASK env var to select task (task1-task4)
+        print(f"Patient: {result.observation.patient_initial_complaint}")
 
-    # Investigate
-    result = env.step(MedTriageAction(
-        action_type="ask_patient",
-        parameters={"question": "associated_symptoms"}
-    ))
-    print(f"Patient says: {result.observation.patient_answers}")
+        # Investigate
+        result = await env.step(MedTriageAction(
+            action_type="ask_patient",
+            parameters={"question": "associated_symptoms"}
+        ))
+        print(f"Patient says: {result.observation.patient_answers}")
 
-    # Submit triage decision
-    result = env.step(MedTriageAction(
-        action_type="submit_triage",
-        parameters={"urgency": "medium", "department": "orthopedics", "reason": "ankle_sprain"}
-    ))
-    print(f"Score: {result.reward}, Done: {result.done}")
+        # Submit triage decision
+        result = await env.step(MedTriageAction(
+            action_type="submit_triage",
+            parameters={"urgency": "medium", "department": "orthopedics", "reason": "ankle_sprain"}
+        ))
+        print(f"Score: {result.reward}, Done: {result.done}")
+    finally:
+        await env.close()
+
+asyncio.run(main())
 ```
 
 ## Action Space
@@ -95,7 +101,7 @@ with MedTriageEnv.from_docker_image("med_triage-env:latest") as env:
 ## Building the Docker Image
 
 ```bash
-docker build -t med_triage-env:latest -f server/Dockerfile .
+docker build -t med_triage-env:latest .
 ```
 
 ## Running Locally
@@ -131,6 +137,7 @@ Or pass it programmatically via the reset endpoint.
 med_triage/
 ├── __init__.py            # Module exports
 ├── README.md              # This file
+├── Dockerfile             # Container image definition
 ├── openenv.yaml           # OpenEnv manifest
 ├── pyproject.toml         # Project metadata and dependencies
 ├── client.py              # MedTriageEnv client
@@ -139,8 +146,7 @@ med_triage/
 ├── server/
 │   ├── __init__.py        # Server module exports
 │   ├── med_triage_environment.py  # Core environment + SCENARIOS state machine
-│   ├── app.py             # FastAPI application
-│   └── Dockerfile         # Container image definition
+│   └── app.py             # FastAPI application
 └── tests/
     └── test_env.py        # Environment test suite
 ```
