@@ -38,9 +38,11 @@ except Exception as e:  # pragma: no cover
 try:
     from ..models import MedTriageAction, MedTriageObservation
     from .med_triage_environment import MedTriageEnvironment
+    from .gradio_triage_ui import build_triage_ui
 except (ModuleNotFoundError, ImportError):
     from models import MedTriageAction, MedTriageObservation
     from server.med_triage_environment import MedTriageEnvironment
+    from server.gradio_triage_ui import build_triage_ui
 
 
 # Create the app with web interface and README integration
@@ -50,6 +52,7 @@ app = create_app(
     MedTriageObservation,
     env_name="med_triage",
     max_concurrent_envs=1,  # increase this number to allow more concurrent WebSocket sessions
+    gradio_builder=build_triage_ui,
 )
 
 
